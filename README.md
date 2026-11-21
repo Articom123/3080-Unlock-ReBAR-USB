@@ -1,6 +1,6 @@
 # 3080-Unlock-ReBAR-USB
 
-Combined USB package for **nv-uefi-unlocker tensor/FP32-accumulation unlock + working ReBAR** on modded RTX 3080 20GB cards without having to flash the BIOS on Windows 11. 
+Combined USB package for **nv-uefi-unlocker tensor/FP32-accumulation unlock + ReBAR** on modded RTX 3080 20GB cards without having to flash the BIOS for **AMD motherboards** on Windows 11. 
 
 This is more of a "proof-of-concept" if anything; while it has been proven to work, it's also not guaranteed to be universal across all setups let alone Intel vs AMD motherboards. The primary reason this was made was because AMD motherboards from AGESA 1.2.0.0 onwards block the flashing of modified BIOS firmware. If you have Intel or have the ability to downgrade to pre-AGESA 1.2.0.0, you may be interested in [NV_30_DXE](https://github.com/favabean13/NV_30_DXE) and [nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker) instead, of which this repo gives most of its credit to.
 
