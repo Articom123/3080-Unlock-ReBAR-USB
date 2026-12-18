@@ -95,9 +95,9 @@ EXPORT int test_region_type_owner_alignment_and_boundary(void) {
 }
 EXPORT int test_framebuffer_exclusion(void) {
     setup();EFI_PHYSICAL_ADDRESS base=0;EFI_GCD_MEMORY_SPACE_DESCRIPTOR old;
-    display_range_count=1;display_ranges[0]=(struct blocked_range){0x2000000000ULL,4096};
+    display_range_count=1;display_ranges[0]=(struct blocked_range){0x2000000000ULL,4096,NULL};
     CHECK(choose_region(&initial,1,&base,&old) && base==0x2800000000ULL);
-    display_ranges[0]=(struct blocked_range){0x2800000000ULL,4096};
+    display_ranges[0]=(struct blocked_range){0x2800000000ULL,4096,NULL};
     CHECK(choose_region(&initial,1,&base,&old) && base==0x3000000000ULL);
     display_capture_ok=FALSE;CHECK(!choose_region(&initial,1,&base,&old));return 0;
 }
@@ -210,12 +210,12 @@ static EFI_STATUS fake_sample(UINT64 a,UINT32 *out) {
     if(sample_scenario==1 && bar==MOVE_NEW_BAR1)return EFI_DEVICE_ERROR;
     if(sample_scenario==3 && sample_calls==3)return EFI_DEVICE_ERROR;
     if(sample_scenario==4 && sample_calls==1)return EFI_DEVICE_ERROR;
-    BOOLEAN blank=sample_scenario==5 || (sample_scenario==6 && a-bar<0x100000); /* 6: text only below the first MiB */
+    BOOLEAN blank=sample_scenario==5 || (sample_scenario==6 && a-bar<0x100000);
     for(UINTN i=0;i<MOVE_SAMPLE_WORDS;++i)out[i]=blank?0:(UINT32)(0x00345600+i);
     if(sample_scenario==2 && bar==MOVE_NEW_BAR1)out[7]^=0x100;
     return EFI_SUCCESS;
 }
-static struct move_ops fake_ops={fake_read,fake_write,fake_sample};
+static struct move_ops fake_ops={fake_read,fake_write,fake_sample,NULL};
 static void setup_move(void) {
     setup();const UINT32 original[]={3,7,0xc000000c,0xfc,0xd000000c,0xfc,0xd1f1c001,0xfc,0xfc,0x1001,0x801};
     for(UINTN i=0;i<MOVE_REGISTERS;++i){fake_registers[i]=original[i];move_saved[i].value=original[i];}
@@ -325,7 +325,7 @@ static void setup_preflight(void) {
     setup_move();unexpected_function=0;audio_active=FALSE;gpu_root=&fake_root;
     fake_root.Pci.Read=fake_root_read;fake_root.Pci.Write=fake_root_write;fake_root.Mem.Read=fake_root_memory;
     test_bs.RaiseTPL=fake_raise;test_bs.RestoreTPL=fake_restore;
-    display_range_count=1;display_ranges[0].base=MOVE_OLD_BAR1;display_ranges[0].length=0x21c0000;
+    display_range_count=1;display_ranges[0]=(struct blocked_range){MOVE_OLD_BAR1,0x21c0000,NULL};
 }
 EXPORT int test_move_preflight_rejects_changed_hardware(void) {
     setup_preflight();CHECK(move_prepare() && !pci_writes);
@@ -386,3 +386,4 @@ EXPORT int test_resize_capability_chain_bounds(void) {
 }
 #include "test_handoff.c"
 #include "test_universal.c"
+#include "test_secondary.c"

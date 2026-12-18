@@ -30,6 +30,9 @@ tests = (
     'universal_chipset_slot_refused', 'universal_preflight_and_move_on_intel',
     'universal_region_choice_on_intel', 'universal_windows_guid_from_boot_entry',
     'universal_empty_descriptor_is_no_bar', 'universal_unlock_then_resize_hook', 'optional_logging_and_failures',
+    'secondary_display_handoff', 'secondary_refuses_unknown_display', 'secondary_rediscovery',
+    'secondary_mirror_bounds', 'secondary_mirror_failures', 'secondary_unverified_restore_stops',
+    'secondary_write_rollback', 'secondary_menu',
 )
 for name in tests:
     result = getattr(dll, 'test_' + name)()

@@ -37,10 +37,10 @@ Copy-Item -LiteralPath (Join-Path $Edk2 'License.txt') -Destination (Join-Path $
 $files=@(Get-ChildItem -LiteralPath $package -Recurse -File | Where-Object {$_.Name -ne 'manifest.json'} | Sort-Object FullName | ForEach-Object {
     [ordered]@{Path=$_.FullName.Substring($package.Length+1);Bytes=$_.Length;SHA256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}
 })
-$inputs=@('main.c','topology.c','inventory.c','acpi.c','capture.c','allocation.c','relocation.c','discover.c','handoff.c','runtime.c','test_probe.c','test_handoff.c','test_universal.c','test_probe.py','Build.ps1','build.sh','verify_image.py','Collect-Windows.ps1','../README.md','../LICENSE','../THIRD-PARTY-NOTICES.md','licenses/NV_30_DXE-MIT.txt') | ForEach-Object {
+$inputs=@('main.c','topology.c','inventory.c','acpi.c','capture.c','allocation.c','relocation.c','discover.c','handoff.c','runtime.c','test_probe.c','test_handoff.c','test_universal.c','test_secondary.c','test_probe.py','Build.ps1','build.sh','verify_image.py','Collect-Windows.ps1','../README.md','../LICENSE','../THIRD-PARTY-NOTICES.md','licenses/NV_30_DXE-MIT.txt') | ForEach-Object {
     [ordered]@{Path=$_;SHA256=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $_) -Algorithm SHA256).Hash}
 }
-[ordered]@{Version='0.8.1-test';Mode='unlocker-then-discovered-32g-handoff';Board='any (discovered)';Bios='any (discovered)';Gpu='10de:2206 (discovered)';WindowsEsp='resolved at boot';HardwareTested=$false;BuiltUtc=[DateTime]::UtcNow.ToString('o');Sources=$inputs;Files=$files} |
+[ordered]@{Version='0.9.1-test';Mode='unlocker-then-discovered-32g-handoff';Board='any (discovered)';Bios='any (discovered)';Gpu='10de:2206 (discovered)';WindowsEsp='resolved at boot';HardwareTested=$false;BuiltUtc=[DateTime]::UtcNow.ToString('o');Sources=$inputs;Files=$files} |
     ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $package 'manifest.json') -Encoding UTF8
 $zip=Join-Path $PSScriptRoot '3080-ReBar-USB.zip'
 Compress-Archive -Path (Join-Path $package '*') -DestinationPath $zip -Force

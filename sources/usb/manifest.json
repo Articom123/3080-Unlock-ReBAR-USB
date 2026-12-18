@@ -1,12 +1,12 @@
 ﻿{
-    "Version":  "0.8.1-test",
+    "Version":  "0.9.1-test",
     "Mode":  "unlocker-then-discovered-32g-handoff",
     "Board":  "any (discovered)",
     "Bios":  "any (discovered)",
     "Gpu":  "10de:2206 (discovered)",
     "WindowsEsp":  "resolved at boot",
     "HardwareTested":  false,
-    "BuiltUtc":  "2026-11-15T07:03:51.9233855Z",
+    "BuiltUtc":  "2026-12-18T01:15:12.4714624Z",
     "Sources":  [
                     {
                         "Path":  "main.c",
@@ -14,7 +14,7 @@
                     },
                     {
                         "Path":  "topology.c",
-                        "SHA256":  "C77A149A1B8A7466596A168ECF519885624E2C263B968643946D4C66BA13046C"
+                        "SHA256":  "C753A936C26FE7E76D53DFA489D388DC1FDF70B35A63D426205F2E6B20B7D6AE"
                     },
                     {
                         "Path":  "inventory.c",
@@ -26,23 +26,23 @@
                     },
                     {
                         "Path":  "capture.c",
-                        "SHA256":  "FCC8E537BE3E1E118C4CA9FA1D79C2B06DB84FE470910C80B79B2CF5929B0FA5"
+                        "SHA256":  "C252E3BA7F3939C5C0BC84D66C6FE35B10A1F082EECF2A268E67E6566FC1FC53"
                     },
                     {
                         "Path":  "allocation.c",
-                        "SHA256":  "DB747BD5355600AA08BAE5DB5274A4E16C676428FAD17E8F09F2FA5FD31C50CE"
+                        "SHA256":  "2ED77746BA2E9784274148BE430D09E5CFF44D801EEA118D59C7AB6ACA076AF8"
                     },
                     {
                         "Path":  "relocation.c",
-                        "SHA256":  "7BC560E5C479E8401E853BB763F724357BCC66FDC6515A934FEE9CD872BAA5F4"
+                        "SHA256":  "0468B43167E90EE3653A330D9BC879C31320D625CE01B3964148B7D427502C80"
                     },
                     {
                         "Path":  "discover.c",
-                        "SHA256":  "1667DA906811811B067889060B73FAC8C3A7F5B599761381D7C8F3CC6803F9A5"
+                        "SHA256":  "FD120BC2D783659B3C747EF6BE5EEA8A85EE1CBE7141E3BBE62A9946B699C6F3"
                     },
                     {
                         "Path":  "handoff.c",
-                        "SHA256":  "B26B9ADA7813664C61A06F39111594F8BB314B747645801687C56C2DB167353E"
+                        "SHA256":  "CF3BDF305EB2D68F11F7AFFA0BEB9187E9C06164CF81A7315B7EB32CE1BCFD39"
                     },
                     {
                         "Path":  "runtime.c",
@@ -50,7 +50,7 @@
                     },
                     {
                         "Path":  "test_probe.c",
-                        "SHA256":  "496AC7D2BF741FC946AAAB4B68C7B1462ED9B485FBA667C9B2A5634671276ECA"
+                        "SHA256":  "FBB844E19B6AC0C66125F4FF057BBC6B02A92D37413F9C6DD2636DA781848985"
                     },
                     {
                         "Path":  "test_handoff.c",
@@ -58,15 +58,19 @@
                     },
                     {
                         "Path":  "test_universal.c",
-                        "SHA256":  "EDB142BBAB3ACD6767C9F2ED298C7C974F207B77ED41CBB83F87AB3B872457D1"
+                        "SHA256":  "CD6E52DB3014A895B2C028578B2F05FA74766D60453F60067806DAC6E570E23F"
+                    },
+                    {
+                        "Path":  "test_secondary.c",
+                        "SHA256":  "43244705083E63F58CF0B4B8012BF9393445EC93024CCF359F619FCB821B5642"
                     },
                     {
                         "Path":  "test_probe.py",
-                        "SHA256":  "0D4161185DA16115FE7F45B6E17DB669905914C1F8A259EA4ED372DAC7221112"
+                        "SHA256":  "CCFC1C61A55D1C4FC28F085B0BEED8024CA82BD1668FBA6E20E3B1CE915B5B4F"
                     },
                     {
                         "Path":  "Build.ps1",
-                        "SHA256":  "01F7A8E224D68A93A38CE0E7784BE4593C0D8A7F50A7887A0C4418005F0910D8"
+                        "SHA256":  "6A8A589748D0634552E422DC1979538D0DFB3410D0E00422E62F47C379AE0E58"
                     },
                     {
                         "Path":  "build.sh",
@@ -82,7 +86,7 @@
                     },
                     {
                         "Path":  "../README.md",
-                        "SHA256":  "63ADD188DF36F5A26A6FCEFA00C322C5EC64B7D0C0DC273EED80946CCCDA4B9E"
+                        "SHA256":  "B0C70E82ED040FD01AB80130B2A013129EC0A10EDB50B8C1AE0FE32310B003C3"
                     },
                     {
                         "Path":  "../LICENSE",
@@ -110,8 +114,8 @@
                   },
                   {
                       "Path":  "EFI\\BOOT\\BOOTX64.EFI",
-                      "Bytes":  46592,
-                      "SHA256":  "5B1EFDEC41A77E20BB4B3F650D5BA954B3FB3361882EBC5F8194DCD899931A25"
+                      "Bytes":  50688,
+                      "SHA256":  "630D176C6C6BE162875D8BBAC560770D93846C85C2E764E505202DAB54430335"
                   },
                   {
                       "Path":  "LICENSE.txt",
@@ -125,8 +129,8 @@
                   },
                   {
                       "Path":  "README.md",
-                      "Bytes":  7474,
-                      "SHA256":  "63ADD188DF36F5A26A6FCEFA00C322C5EC64B7D0C0DC273EED80946CCCDA4B9E"
+                      "Bytes":  8134,
+                      "SHA256":  "B0C70E82ED040FD01AB80130B2A013129EC0A10EDB50B8C1AE0FE32310B003C3"
                   },
                   {
                       "Path":  "THIRD-PARTY-NOTICES.md",

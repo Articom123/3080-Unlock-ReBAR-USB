@@ -2,7 +2,7 @@
 #define MAP_LIMIT 4096
 #define ALIGNMENT_BITS 35
 #define ALIGNMENT_BYTES (1ULL<<ALIGNMENT_BITS)
-static const char *volatile version_banner="GA102 ReBAR USB universal v0.8.1-test (optional file logging)";
+static const char *volatile version_banner="GA102 ReBAR USB universal v0.9.1-test (secondary GPU register checks)";
 static BOOLEAN auto_resize;
 static int (*reserved_action)(UINT64);
 
@@ -139,14 +139,15 @@ static BOOLEAN choose_trial(BOOLEAN allowed,BOOLEAN unlocker) {
     emit(version_banner);
     if(allowed && auto_resize)emit("REBAR-AUTO.TXT present: B is the default after 20 seconds; P / Enter / Esc skips the resize.");
     else emit("P / Enter / Esc: no resize. Default after 20 seconds.");
-    if(allowed)emit(unlocker?"B: tensor unlock first, then resize BAR1 to 32 GiB, then start Windows."
-                            :"B: resize BAR1 to 32 GiB (relocated), then start Windows.");
-    else {
-        emit("B disabled. Reason:");emit(T.refusal);
-        emit("Display adapter check stopped at:");emit(boot_preflight_stage);
+    if(allowed) {
+        if(T.headless)emit("Another GPU drives the display. Only the RTX 3080 PCI resources will move.");
+        emit(unlocker?"Press B once for the tensor prompt, then a 32 GiB BAR1 resize before Windows."
+                     :"Press B once to resize BAR1 to 32 GiB and start Windows.");
+    } else {
+        emit("B disabled. ReBAR preflight failed.");emit(T.refusal);
+        if(unlocker)emit("ReBAR will be skipped. The separate tensor prompt will still appear.");
     }
-    emit(unlocker?"Order: \\EFI\\BOOT\\UNLOCKER.EFI (tensor unlock + FLR) -> BAR1 resize -> Windows."
-                  :"Next: Windows Boot Manager (no UNLOCKER.EFI on this USB).");
+    if(unlocker)emit("At the NEXT prompt, Enter or Space confirms. B cancels there.");
     emit("Experimental. If it fails, fully power off and boot normally.");
     if(!st->ConIn)return allowed && auto_resize;st->ConIn->Reset(st->ConIn,FALSE);
     for(UINTN i=0;i<200;++i) {
@@ -184,8 +185,11 @@ static void run_resize(EFI_HANDLE self) {
     }
     if(result==ALLOCATION_RETAINED) {
         if(!move_retained || !boot_large)stop();
-        if(!boot_selftest()){emit("RESULT=RELOCATED_DISPLAY_WRITE_FAILED. Power off.");stop();}
-        hex("handoff.framebuffer-base",boot_gop->Mode->FrameBufferBase);
+        if(T.headless)emit("handoff.display=UNCHANGED_OTHER_GPU");
+        else {
+            if(!boot_selftest()){emit("RESULT=RELOCATED_DISPLAY_WRITE_FAILED. Power off.");stop();}
+            hex("handoff.framebuffer-base",boot_gop->Mode->FrameBufferBase);
+        }
         emit("RESULT=32G_READY_FOR_WINDOWS. Driver acceptance remains untested.");flush_log();
         quiet=FALSE;emit("32 GiB BAR1 active; starting Windows.");quiet=TRUE;
     } else {
@@ -193,13 +197,28 @@ static void run_resize(EFI_HANDLE self) {
       if(result==ALLOCATION_PASS) {
         if(move_outcome==MOVE_PASS)emit("RESULT=NOT_COMMITTED_RESTORED. GPU BAR1 remains 256 MiB.");
         else if(move_outcome==MOVE_FAILED_RESTORED)emit("RESULT=RESIZE_FAILED_BUT_RESTORED. Preserve this log.");
-        else emit("RESULT=RESIZE_DECLINED. No PCI writes; preserve this log.");
+        else {
+            emit("RESULT=RESIZE_DECLINED. No PCI writes; preserve this log.");
+            if(move_decline)emit(move_decline);
+        }
     }
     else if(result==ALLOCATION_NO_CANDIDATE)emit("RESULT=NO_FREE_MMIO_CANDIDATE. Diagnostics saved.");
     else if(result==ALLOCATION_REFUSED)emit("RESULT=ALLOCATION_REFUSED_UNCHANGED. Diagnostics saved.");
     else if(result==ALLOCATION_CLEANED_UNVERIFIED)emit("RESULT=RELEASE_VERIFIED_RESERVATION_UNCONFIRMED.");
       else emit("RESULT=GCD_MAP_UNAVAILABLE. No allocation attempted.");
     }
+}
+
+/* Both passes must validate the current hardware and give a useful refusal
+ * even when topology succeeded and a later preflight check failed. */
+static BOOLEAN resize_ready(BOOLEAN topology_ok,BOOLEAN gpu_ok,BOOLEAN dxe_ok) {
+    if(!topology_ok)return FALSE;
+    if(!gpu_ok)return refuse("GPU configuration changed or could not be read");
+    if(!dxe_ok)return refuse("DXE resource services unavailable");
+    if(!move_prepare())return refuse("GPU, bridge or display failed relocation checks");
+    if(!boot_prepare())return refuse(boot_preflight_stage);
+    if(!log_ok)return refuse("requested diagnostic logging failed");
+    return TRUE;
 }
 
 /* ---- Unlock first, resize second ----------------------------------------------
@@ -237,16 +256,16 @@ static BOOLEAN is_windows_loader(EFI_HANDLE image) {
 static void post_unlock_resize(void) {
     if(EFI_ERROR(open_log(usb_device))) return; /* Requested logging must work; disabled logging is valid. */
     log_ok=TRUE;quiet=FALSE;
-    emit(version_banner);emit("POST-UNLOCK STAGE: unlocker finished (including its FLR); resizing before Windows starts.");
+    emit(version_banner);emit("Windows requested by the unlocker. Rechecking hardware before resize.");
     quiet=TRUE;
     topo_defaults();before_gpu[0]=0;
     EFI_STATUS e=locate_gpu();hex("gpu.locate",e);
     capture_gop();
     BOOLEAN topo_ok=!EFI_ERROR(e) && topo_discover();hex("topology.ok",topo_ok);hex("topology.already-32g",T.already_large);
     BOOLEAN gpu_ok=topo_ok && gpu_snapshot(before_gpu) && stock_gpu(before_gpu);hex("gpu.stock-state",gpu_ok);
-    BOOLEAN move_ok=gpu_ok && ds && move_prepare() && boot_prepare();
+    BOOLEAN move_ok=resize_ready(topo_ok,gpu_ok,ds!=NULL);
     quiet=FALSE;hex("move.preflight",move_ok);
-    if(!move_ok){emit("Resize skipped after unlock. Reason:");emit(T.refusal);emit(boot_preflight_stage);}
+    if(!move_ok){emit("Skipping resize at Windows handoff.");emit(T.refusal);}
     else run_resize(self_image);
     if(boot_large) {
         UINT32 final_gpu[24]={0};
@@ -292,7 +311,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE self,EFI_SYSTEM_TABLE *table) {
     }
     flush_log();quiet=FALSE;
     quiet=TRUE;
-    BOOLEAN move_ok=topo_ok && gpu_ok && dxe_ok && move_prepare() && boot_prepare();
+    BOOLEAN move_ok=resize_ready(topo_ok,gpu_ok,dxe_ok);
     quiet=FALSE;
     hex("move.preflight",move_ok);
     BOOLEAN run=FALSE;
@@ -307,6 +326,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE self,EFI_SYSTEM_TABLE *table) {
     } else if(run) {
         run_resize(self);
     } else emit("MODE=DIAGNOSTICS_ONLY. No GCD reservation attempted.");
+    if(unlocker)emit("Next is the separate tensor prompt. Release B and wait for the prompt.");
     EFI_HANDLE windows=NULL;BOOLEAN chained=FALSE;
     e=unlocker?load_unlocker(self,loaded->DeviceHandle,&windows):EFI_NOT_FOUND;hex("unlocker.load-status",e);
     if(!EFI_ERROR(e))chained=TRUE;

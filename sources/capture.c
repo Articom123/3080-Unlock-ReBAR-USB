@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT. Firmware metadata and selected loaded images. */
 static EFI_GUID dxe_guid=DXE_SERVICES_TABLE_GUID,gop_guid=EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_DXE_SERVICES *ds;
-struct blocked_range {UINT64 base,length;};
+struct blocked_range {UINT64 base,length;EFI_HANDLE handle;};
 static struct blocked_range display_ranges[32];
 static UINTN display_range_count;
 static BOOLEAN display_capture_ok;
@@ -33,16 +33,84 @@ static void capture_gop(void) {
         emit("GOP");hex("gop.handle",(UINTN)handles[i]);dump_path(handles[i]);
         hex("gop.mode",m->Mode);hex("gop.framebuffer-base",m->FrameBufferBase);
         hex("gop.framebuffer-bytes",m->FrameBufferSize);
-        if(m->Info && m->SizeOfInfo>=sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION)) {
+        if(m->Info && m->SizeOfInfo>=sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION) &&
+           m->Mode<m->MaxMode && m->Info->PixelFormat<PixelBltOnly) {
             hex("gop.width",m->Info->HorizontalResolution);hex("gop.height",m->Info->VerticalResolution);
             hex("gop.format",m->Info->PixelFormat);hex("gop.pixels-per-scanline",m->Info->PixelsPerScanLine);
         } else display_capture_ok=FALSE;
-        if(m->FrameBufferSize) {
-            if(m->FrameBufferSize-1>~(UINT64)0-m->FrameBufferBase){display_capture_ok=FALSE;continue;}
-            display_ranges[display_range_count++]=(struct blocked_range){m->FrameBufferBase,m->FrameBufferSize};
+        if(!m->FrameBufferBase || !m->FrameBufferSize || m->FrameBufferSize-1>~(UINT64)0-m->FrameBufferBase) {
+            display_capture_ok=FALSE;continue;
         }
+        display_ranges[display_range_count++]=(struct blocked_range){m->FrameBufferBase,m->FrameBufferSize,handles[i]};
     }
     bs->FreePool(handles);
+}
+
+static EFI_HANDLE display_controller(EFI_HANDLE handle) {
+    if(!handle || !bs->LocateDevicePath)return NULL;
+    EFI_DEVICE_PATH_PROTOCOL *p=path(handle);
+    EFI_HANDLE owner=NULL;
+    if(!path_bytes(p,NULL,NULL) || EFI_ERROR(bs->LocateDevicePath(&pci_guid,&p,&owner)))return NULL;
+    return owner;
+}
+/* A missing NVIDIA GOP alone is insufficient. Require a live PCI display
+ * controller on a different bus and a memory resource covering the whole GOP. */
+static BOOLEAN external_display(const struct blocked_range *r) {
+    EFI_HANDLE owner=display_controller(r->handle);
+    EFI_PCI_IO_PROTOCOL *pci=NULL;
+    UINTN seg,bus,dev,fn;UINT32 cmd,cls;
+    if(!owner || owner==gpu_handle || EFI_ERROR(bs->HandleProtocol(owner,&pci_guid,(void **)&pci)) ||
+       !pci || !pci->GetLocation || !pci->Pci.Read || !pci->GetBarAttributes ||
+       EFI_ERROR(pci->GetLocation(pci,&seg,&bus,&dev,&fn)) || seg || bus==T.gpu_bus ||
+       EFI_ERROR(pci->Pci.Read(pci,EfiPciIoWidthUint32,8,1,&cls)) || (cls>>24)!=3 ||
+       EFI_ERROR(pci->Pci.Read(pci,EfiPciIoWidthUint32,4,1,&cmd)) || !(cmd&2))return FALSE;
+    hex("gop.owner-bus",bus);hex("gop.owner-device",dev);hex("gop.owner-function",fn);
+    UINTN matches=0;
+    for(UINT8 bar=0;bar<6;++bar) {
+        void *resources=NULL;
+        EFI_STATUS e=pci->GetBarAttributes(pci,bar,NULL,&resources);
+        if(EFI_ERROR(e)) {
+            if(resources)bs->FreePool(resources);
+            if(e==EFI_UNSUPPORTED || e==EFI_NOT_FOUND)continue;
+            return FALSE;
+        }
+        if(!resources)return FALSE;
+        const EFI_ACPI_ADDRESS_SPACE_DESCRIPTOR *d=resources;
+        if(d->Desc==0x8a && d->Len==sizeof(*d)-3 && !d->ResType && !d->AddrTranslationOffset &&
+           d->AddrLen && d->AddrLen-1<=~(UINT64)0-d->AddrRangeMin && r->base>=d->AddrRangeMin &&
+           r->length<=d->AddrLen && r->base-d->AddrRangeMin<=d->AddrLen-r->length)++matches;
+        bs->FreePool(resources);
+    }
+    return matches==1;
+}
+
+/* Reject partial intersections, including the gap between BAR1 and BAR3,
+ * even when the start of the framebuffer is outside the moved window. */
+static const char *display_layout(UINT64 *fb,UINT64 *scan) {
+    *fb=0;*scan=0;
+    if(!display_capture_ok || !display_range_count || display_range_count>32)
+        return "missing or incomplete firmware display information";
+    UINT64 first=((UINT64)T.orig[7]<<32)|((T.orig[6]&0xfff0ULL)<<16);
+    UINT64 last=((UINT64)T.orig[8]<<32)|(T.orig[6]&0xfff00000ULL)|0xfffff;
+    for(UINTN i=0;i<display_range_count;++i) {
+        const struct blocked_range *r=&display_ranges[i];
+        if(!r->base || !r->length || r->length-1>~(UINT64)0-r->base)return "invalid framebuffer range";
+        UINT64 end=r->base+r->length-1;
+        if(r->base>=T.old_bar1 && r->base-T.old_bar1<T.len1) {
+            EFI_HANDLE owner=display_controller(r->handle);
+            if(owner && owner!=gpu_handle)return "another PCI display claims the NVIDIA framebuffer";
+            if(*fb || r->length>T.len1-(r->base-T.old_bar1))return "ambiguous or partial BAR1 framebuffer";
+            *fb=r->base;*scan=r->length&~4095ULL;
+        } else if((r->base<=last && end>=first) ||
+                  (end>=T.old_bar0 && (r->base<T.old_bar0 || r->base-T.old_bar0<T.len0)))
+            return "another display overlaps the GPU or bridge window";
+    }
+    if(*fb)return *scan>=0x100000?NULL:"firmware framebuffer smaller than 1 MiB";
+    for(UINTN i=0;i<display_range_count;++i)
+        if(!external_display(&display_ranges[i]))return "cannot verify another PCI display owns the framebuffer";
+    /* There is no framebuffer to sample on the target. Leave both outputs
+     * zero. The resize must verify the GPU's PCI configuration via BAR0. */
+    return NULL;
 }
 static BOOLEAN capture_memory_map(void) {
     UINTN capacity=0,key=0;UINT32 version=0;

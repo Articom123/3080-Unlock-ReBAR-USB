@@ -73,7 +73,7 @@ static void intel_machine(void) {
     fake_root.Pci.Read=uni_root_read;fake_root.Pci.Write=uni_root_write;fake_root.Configuration=uni_root_config;
     test_bs.LocateHandleBuffer=uni_locate;test_bs.HandleProtocol=uni_handle;
     gpu_handle=fake_handles[1];
-    display_capture_ok=TRUE;display_range_count=1;display_ranges[0]=(struct blocked_range){0x6000000000ULL,0x7e9000};
+    display_capture_ok=TRUE;display_range_count=1;display_ranges[0]=(struct blocked_range){0x6000000000ULL,0x7e9000,NULL};
 }
 EXPORT int test_universal_discovers_intel_layout(void) {
     intel_machine();CHECK(topo_discover() && !bad_order);

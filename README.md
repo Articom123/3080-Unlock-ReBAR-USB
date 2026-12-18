@@ -35,7 +35,7 @@ Quick note:
     
 
 2. Copy the **contents of `usbroot/`** to a USB drive formatted with FAT32 and MBR (uses around 350MB). The script never installs to a disk or changes boot entries.
-3. Save your work, fully shut down, select the UEFI USB in the boot menu, and **press B**. You will then be prompted again shortly after to **press Enter**. Your screen may go black for a few seconds during the BAR1 resize. Once finished, it will boot into Windows automatically.
+3. Save your work, fully shut down and select the UEFI USB in the boot menu. You will first be prompted to **press B once**. After a second, you will be prompted to then **press Enter**. If you do not press these keys in order it will skip all unlocks and boot to Windows normally. Note: If the GPU is the primary display device, your screen may go black for a few seconds during the ReBAR resize. If the iGPU is the primary display device this will not happen, but the process may take a little longer.
 4. To confirm if ReBAR is enabled afterwards, use a program like GPU-Z. Device Manager will also show "Large Memory Range" in the GPU properties.
 5. To confirm the tensor unlock worked, run **`sources/tests/tensortest.py`**. You will need PyTorch compiled with CUDA to run it. For a 3080, you should go from around ~59-64 BF16 TFLOPS to ~100+ BF16 TFLOPS after the unlock.
 
@@ -64,7 +64,7 @@ Notes:
 - This automated package uses **nv-uefi-unlocker v2.1.11**. Newer versions of that haven't been tested, however as of writing, the newer versions are unlikely to matter.
 - Other USB formats like exFAT and GPT have not been tested. If your USB drive is bigger than 32GB, make a new partition less than 32GB and format it as FAT32. USB 3 and 2 work fine.
 - Having multiple GPUs or multiple modded 3080 20GB cards has not been tested. However, you are _probably_ better off just using Linux if you want to make use of multi-GPU setups, especially since the modded P2P driver does not work on Windows anyways.
-- Having the iGPU enabled works, but using it as the primary display driver has not been tested. Similarly, using anything like hybrid graphics (on motherboards that have this option) has not been tested.
+- Having the iGPU enabled works, and as of the most recent version, it will also work if the iGPU is the primary display device.
 
 ## Optional ReBAR logging
 
@@ -72,6 +72,7 @@ Notes:
 - To enable diagnostics, run `powershell -ExecutionPolicy Bypass -File .\make-usbroot.ps1 -Logging` and replace any existing files on the USB
 - Regenerate without `-Logging` and copy the updated files to disable them again. Existing logs are preserved.
 - This controls ReBAR diagnostics only. Only necessary for debugging purposes.
+- For an iGPU boot, check the newest `RH*.TXT` files for `DISPLAY=OTHER_GPU` and the final resize result. `RESULT=32G_READY_FOR_WINDOWS` means the firmware checks passed. Check Windows and the tensor benchmark separately. The tensor prompt records cancellations in `loader.log`.
 
 ## Very obvious AI disclaimer
 

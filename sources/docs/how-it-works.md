@@ -44,13 +44,16 @@ manual. Keep generated logs out of Git; they may contain machine identifiers.
 
 1. The ReBAR coordinator discovers the RTX 3080, upstream bridge, existing BARs,
    display and available MMIO address space, and presents its menu.
-2. B starts the separate tensor unlocker. The coordinator temporarily intercepts
-   StartImage calls to recognize Windows Boot Manager.
+2. Tapping B once selects the combined path. The coordinator temporarily intercepts
+   StartImage calls to recognize Windows Boot Manager. The separate tensor prompt
+   expects Enter or Space. Another B at that prompt cancels the tensor operation.
+   Skipping ReBAR still allows the separate prompt to appear.
 3. The unlocker finishes its work and GPU reset, then attempts to start Windows.
 4. The coordinator restores the original StartImage service, rediscovers the GPU,
    reserves space, selects the GA102 override and 32 GiB BAR1, relocates BAR1/BAR3,
-   and adjusts the bridge window. Framebuffer comparisons and register readbacks
-   verify the transaction. GOP and PCI I/O adapters expose the new mapping.
+   and adjusts the bridge window. It checks the programmed addresses and size
+   against the reservation. The coordinator updates the GPU's PCI I/O mapping
+   and adapts its Graphics Output Protocol (GOP) only if the 3080 has a framebuffer.
 5. Windows starts with both stages applied. The 32 GiB BAR1 is an address window;
    it does not add physical VRAM. Failure paths can skip ReBAR or stop for recovery;
    a Windows boot alone does not prove either modification succeeded.
@@ -93,16 +96,54 @@ The coordinator performs these operations after the tensor unlocker's reset:
    all-ones BAR sizing probe must return the mask for a real 32 GiB window.
 6. **Program the routing.** Assign the selected base to BAR1, place BAR3
    immediately above it, and update the upstream bridge's 64-bit prefetchable
-   memory base/limit. Restore decoding, read back the configuration and compare
-   a non-uniform 4 KiB framebuffer sample through the relocated mapping.
+   memory base/limit. Require the planned window to cover the reservation exactly.
+   Restore decoding and read back the configuration. When the 3080 has a firmware
+   display, compare a non-uniform 4 KiB framebuffer sample at the same offset
+   through the relocated mapping.
 
-For the original successful test, BAR1 occupied `0x2000000000?0x27FFFFFFFF`
-(32 GiB) and BAR3 occupied `0x2800000000?0x2801FFFFFF` (32 MiB). These are
-examples; the discovery build chooses a suitable free range at boot.
+### When the motherboard drives the monitor
 
-Firmware may cache the old addresses. The coordinator therefore adapts the
-public Graphics Output Protocol (GOP) framebuffer/drawing operations and GPU
-PCI I/O memory/resource operations to use the new mapping. Protocol resource
+The coordinator discovers the 3080 through PCI independently of the firmware
+display. It repeats discovery at Windows handoff because a reset can change
+which displays firmware exposes. With a single framebuffer inside the 3080's
+BAR1, it uses the original framebuffer comparison and drawing tests. This also
+applies if a second display is present outside the moved window.
+
+If all framebuffers are outside that window, the coordinator resolves each GOP
+device path to a PCI display controller on a different bus. A memory BAR on that
+controller must cover the entire framebuffer. Missing or ambiguous mappings,
+overlap with the 3080's resources, and incomplete enumeration block the resize.
+The coordinator excludes those display ranges from the destination, leaves the
+display protocols alone and adapts only the 3080's PCI I/O protocol.
+
+On a 9800X3D boot with the iGPU driving the monitor, v0.9.0 found no stable,
+non-uniform page in the 3080's original BAR1. It declined the move before
+writing any PCI registers. A GPU without an active framebuffer can have no
+recognizable screen content to compare.
+
+Starting with v0.9.1, this path leaves VRAM alone. With memory decoding enabled,
+the coordinator reads the GPU's PCI configuration mirror through the unchanged
+BAR0. It compares both halves of BAR1 and BAR3 and the discovered BAR1 capability
+and control registers with the expected PCI values. NVIDIA documents the
+[PCI configuration aperture and size control](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/inc/swref/published/ampere/ga100/dev_nv_xve.h)
+and the [BAR register offsets](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/main/src/common/inc/swref/published/maxwell/gm107/dev_nv_xve.h).
+
+The original configuration must match before the first write. A mismatch after
+relocation triggers rollback and a second check of the original configuration.
+If restoration cannot be verified, the coordinator stops with the reservation
+held. A successful resize is checked again at Windows handoff. These checks
+verify the programmed resources and the 32 GiB sizing mask. They do not test
+data transfer through the relocated headless BAR1.
+
+### Windows handoff
+
+For the original successful test, BAR1 occupied `0x2000000000` through `0x27FFFFFFFF`
+(32 GiB) and BAR3 occupied `0x2800000000` through `0x2801FFFFFF` (32 MiB).
+The discovery build chooses a suitable free range at boot.
+
+Firmware may cache the old addresses. The coordinator adapts the GPU's
+PCI I/O memory/resource operations and any relocated GOP framebuffer/drawing
+operations to use the new mapping. Protocol resource
 indices are discovered separately from physical BAR register numbers: the
 MSI firmware maps physical BAR3 to protocol resource index 2. The reservation
 is retained through handoff so firmware cannot reuse space the GPU now decodes.
@@ -210,7 +251,7 @@ also defaults to disabled. An explicit zero makes copying a new package over
 an old debug package turn logging off; existing diagnostic files are preserved.
 
 Both the initial and post-unlock stages read the setting. Hardware checks,
-allocation verification and framebuffer validation still run with logging off.
+allocation verification and the display-specific checks still run with logging off.
 The boot volume stays open for configuration and unlocker discovery, but no
 ReBAR log file is created. Requested logging errors continue to block the
 affected operation. Console menus and errors remain visible.
@@ -223,6 +264,13 @@ collector manually also still writes diagnostic results.
 
 - The user reports the manually assembled combination working on their machine.
 - When diagnosing failures, regenerate with `-Logging` and keep the two newest RH logs and the unlocker's log.
+- `DISPLAY=OTHER_GPU` identifies the secondary 3080 path. In the final RH log,
+  look for `move.verification=PCI_AND_BAR0_MIRROR`, zero status for the
+  original, relocated and handoff mirror checks, `handoff.display=UNCHANGED_OTHER_GPU`
+  and `RESULT=32G_READY_FOR_WINDOWS`. On a failed comparison, the log records
+  the register offset, expected value and observed value. A Windows handoff
+  alone does not verify a successful tensor operation. Check `loader.log` for
+  a confirmation abort before interpreting benchmark results.
 - GPU-Z / NVIDIA BAR1 reporting verifies the aperture; a tensor benchmark checks
   the unlock's performance effect separately.
 - Sleep/hibernate will not work and will result in a red CPU light or yellow DRAM light until reboot

@@ -85,8 +85,10 @@ static BOOLEAN topo_discover(void) {
     if(!ctrl_of[1] || !ctrl_of[0] || !ctrl_of[3])return refuse("ReBAR lacks BAR0/BAR1/BAR3 entries");
     T.bar1_cap=cap_of[1];T.bar1_ctrl=ctrl_of[1];
     UINT32 ctrl0,ctrl1,ctrl3;
-    cfg_read32(T.gpu,ctrl_of[0],&ctrl0);cfg_read32(T.gpu,T.bar1_ctrl,&ctrl1);cfg_read32(T.gpu,ctrl_of[3],&ctrl3);
-    cfg_read32(T.gpu,T.bar1_cap,&T.cap1);
+    if(!cfg_read32(T.gpu,ctrl_of[0],&ctrl0) || !cfg_read32(T.gpu,T.bar1_ctrl,&ctrl1) ||
+       !cfg_read32(T.gpu,ctrl_of[3],&ctrl3) || !cfg_read32(T.gpu,T.bar1_cap,&T.cap1) ||
+       ((ctrl0>>8)&63)>12 || ((ctrl1>>8)&63)>27 || ((ctrl3>>8)&63)>27)
+        return refuse("unreadable or unsupported BAR size");
     T.idx1=(ctrl1>>8)&63;T.len0=1ULL<<(20+((ctrl0>>8)&63));T.len1=1ULL<<(20+T.idx1);T.len3=1ULL<<(20+((ctrl3>>8)&63));
     hex("topo.bar1-size-index",T.idx1);hex("topo.bar1-cap",T.cap1);
     UINT32 snap[7]={T.rebar,cap_of[0],ctrl_of[0],cap_of[1],ctrl_of[1],cap_of[3],ctrl_of[3]};
@@ -116,25 +118,20 @@ static BOOLEAN topo_discover(void) {
     if((T.orig[6]&0xf)!=1)return refuse("bridge prefetchable window is not 64-bit");
     UINT64 pbase=((UINT64)T.orig[7]<<32)|((T.orig[6]&0xfff0ULL)<<16);
     UINT64 plast=((UINT64)T.orig[8]<<32)|(T.orig[6]&0xfff00000ULL)|0xfffff;
-    if(T.old_bar1<pbase || T.old_bar1+T.len1-1>plast || T.old_bar3<pbase || T.old_bar3+T.len3-1>plast)
+    if(!T.old_bar1 || !T.old_bar3 || T.old_bar1<pbase || T.old_bar1+T.len1-1>plast ||
+       T.old_bar3<pbase || T.old_bar3+T.len3-1>plast ||
+       (T.old_bar1<=T.old_bar3+T.len3-1 && T.old_bar3<=T.old_bar1+T.len1-1))
         return refuse("BAR1/BAR3 are not inside the bridge's prefetchable window");
 
     BOOLEAN armed=(T.orig[9]&0xf80)==0xc80;
     if(T.idx1==REBAR_32G_INDEX && armed){T.already_large=TRUE;T.refusal="BAR1 is already 32 GiB";return FALSE;}
     if(armed || T.idx1==REBAR_32G_INDEX)return refuse("0x610 override and BAR1 size disagree");
-    if((T.cap1&(1U<<(4+T.idx1)))==0)return refuse("current BAR1 size not in capability mask");
+    if(T.cap1==0xffffffff || (T.cap1&(1U<<(4+T.idx1)))==0)return refuse("invalid BAR1 capability mask");
 
-    /* Framebuffer of this GPU's GOP must sit inside BAR1. */
-    T.fb_base=0;UINTN in_bar1=0;
-    for(UINTN j=0;j<display_range_count;++j) {
-        const struct blocked_range *r=&display_ranges[j];
-        if(r->base>=T.old_bar1 && r->base-T.old_bar1<T.len1){T.fb_base=r->base;T.scan=r->length&~4095ULL;++in_bar1;}
-    }
-    if(in_bar1!=1)return refuse("no single firmware display framebuffer in BAR1");
-    /* The move is verified by finding a non-uniform page of screen content at the old
-     * address and the same bytes at the new one; search the whole visible framebuffer. */
-    if(T.scan>T.len1-(T.fb_base-T.old_bar1))T.scan=T.len1-(T.fb_base-T.old_bar1);
-    if(T.scan<0x100000)return refuse("firmware framebuffer smaller than 1 MiB");
+    const char *reason=display_layout(&T.fb_base,&T.scan);
+    if(reason)return refuse(reason);
+    T.headless=!T.fb_base;
+    emit(T.headless?"DISPLAY=OTHER_GPU. RTX 3080 has no firmware framebuffer.":"DISPLAY=RTX_3080. Framebuffer in BAR1.");
     hex("topo.scan-bytes",T.scan);
 
     T.ap_first=0x100000000ULL;

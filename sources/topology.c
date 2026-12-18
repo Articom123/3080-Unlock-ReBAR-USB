@@ -18,7 +18,7 @@ struct topology {
     UINT32 orig[11];                       /* move_saved values captured at discovery */
     UINT32 layout_off[8],layout_val[8];
     UINTN layout_n;
-    BOOLEAN already_large;
+    BOOLEAN already_large,headless;         /* The 3080 has no firmware framebuffer. */
     const char *refusal;
 };
 static struct topology T;

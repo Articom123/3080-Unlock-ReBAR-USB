@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT. Boot-services-only GPU display/PCI adapters.
- * One existing BGRX GOP mode is preserved; no native GOP mode switch occurs.
+ * Preserve the 3080's BGRX GOP when present. Other GPUs keep their native GOP.
  * These RAM hooks cease to matter after ExitBootServices. No runtime/S3 hook.
  */
 static EFI_GRAPHICS_OUTPUT_PROTOCOL *boot_gop,boot_gop_original;
@@ -209,13 +209,13 @@ static BOOLEAN boot_writable(UINT64 a,UINTN size) {
     }
     return FALSE;
 }
-static BOOLEAN boot_prepare(void) {
-    boot_prepared=FALSE;boot_installed=FALSE;boot_large=FALSE;
+static BOOLEAN boot_prepare_gop(void) {
     boot_preflight_stage="GOP lookup";
     EFI_HANDLE *handles=NULL;UINTN n=0;
     EFI_STATUS located=bs->LocateHandleBuffer(ByProtocol,&gop_guid,NULL,&n,&handles);
     hex("handoff.gop-locate",located);hex("handoff.gop-count",n);
     if(EFI_ERROR(located))return FALSE;
+    if(n!=display_range_count){bs->FreePool(handles);return FALSE;}
     /* The GOP drawing into this GPU's BAR1; other adapters (iGPU) are left alone. */
     UINTN matches=0;boot_gop=NULL;
     for(UINTN i=0;i<n && i<32;++i) {
@@ -234,26 +234,53 @@ static BOOLEAN boot_prepare(void) {
        m->Info->PixelsPerScanLine<m->Info->HorizontalResolution || m->Info->PixelsPerScanLine>8192 ||
        (UINT64)m->Info->PixelsPerScanLine*m->Info->VerticalResolution*4>m->FrameBufferSize ||
        m->FrameBufferSize>T.len1-(T.fb_base-MOVE_OLD_BAR1))return FALSE;
+    boot_gop_original=*boot_gop;boot_mode_original=*m;boot_info=*m->Info;boot_fb=m->FrameBufferBase;
+    return TRUE;
+}
+/* Recheck the live handles just before installing the PCI adapter. A new
+ * NVIDIA GOP would require fresh discovery and the display handoff instead. */
+static BOOLEAN external_gops_unchanged(void) {
+    EFI_HANDLE *handles=NULL;UINTN n=0;
+    if(EFI_ERROR(bs->LocateHandleBuffer(ByProtocol,&gop_guid,NULL,&n,&handles)))return FALSE;
+    BOOLEAN ok=n && n==display_range_count && n<=32;
+    for(UINTN i=0;ok && i<n;++i) {
+        const struct blocked_range *r=&display_ranges[i];
+        UINTN j=0;while(j<n && handles[j]!=r->handle)++j;
+        EFI_GRAPHICS_OUTPUT_PROTOCOL *g=NULL;
+        ok=j<n && !EFI_ERROR(bs->HandleProtocol(r->handle,&gop_guid,(void **)&g)) && g && g->Mode &&
+            g->Mode->FrameBufferBase==r->base && g->Mode->FrameBufferSize==r->length && external_display(r);
+    }
+    bs->FreePool(handles);return ok;
+}
+static BOOLEAN boot_prepare(void) {
+    boot_prepared=FALSE;boot_installed=FALSE;boot_large=FALSE;
+    boot_gop=NULL;boot_fb=0;boot_pci=NULL;
+    if(!T.headless && !boot_prepare_gop())return FALSE;
     boot_preflight_stage="GPU PCI protocol lookup";
-    e=bs->HandleProtocol(gpu_handle,&pci_guid,(void **)&boot_pci);hex("handoff.pci-protocol",e);
+    EFI_STATUS e=bs->HandleProtocol(gpu_handle,&pci_guid,(void **)&boot_pci);hex("handoff.pci-protocol",e);
     if(EFI_ERROR(e) || !boot_pci)return FALSE;
     if(!boot_pci->Mem.Read || !boot_pci->Mem.Write || !boot_pci->PollMem || !boot_pci->CopyMem ||
        !boot_pci->GetBarAttributes || !boot_pci->SetBarAttributes || !gpu_root->Mem.Write || !gpu_root->PollMem || !gpu_root->CopyMem)return FALSE;
-    boot_gop_original=*boot_gop;boot_mode_original=*m;boot_info=*m->Info;
-    boot_pci_original=*boot_pci;boot_fb=m->FrameBufferBase;
+    boot_pci_original=*boot_pci;
     boot_preflight_stage="PCI resource mapping";
     if(!boot_find_bars())return FALSE;
     boot_preflight_stage="firmware memory map";
     if(!capture_memory_map())return FALSE;
     boot_preflight_stage="writable protocol storage";
-    BOOLEAN wg=boot_writable((UINTN)boot_gop,sizeof(*boot_gop)),wm=boot_writable((UINTN)m,sizeof(*m)),
-        wp=boot_writable((UINTN)boot_pci,sizeof(*boot_pci));
-    hex("handoff.writable-gop",wg);hex("handoff.writable-mode",wm);hex("handoff.writable-pci",wp);
-    BOOLEAN writable=wg && wm && wp;
+    BOOLEAN writable=boot_writable((UINTN)boot_pci,sizeof(*boot_pci));
+    hex("handoff.writable-pci",writable);
+    if(!T.headless) {
+        BOOLEAN wg=boot_writable((UINTN)boot_gop,sizeof(*boot_gop));
+        BOOLEAN wm=boot_writable((UINTN)boot_gop->Mode,sizeof(*boot_gop->Mode));
+        hex("handoff.writable-gop",wg);hex("handoff.writable-mode",wm);
+        writable=writable && wg && wm;
+    }
     bs->FreePool(memory_map);memory_map=NULL;memory_map_size=0;
-    boot_prepared=writable;if(writable)boot_preflight_stage="display adapter ready";return writable;
+    boot_prepared=writable;if(writable)boot_preflight_stage=T.headless?"PCI adapter ready":"display adapter ready";
+    return writable;
 }
 static BOOLEAN boot_selftest(void) {
+    if(T.headless)return FALSE;
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL old[16],readback[16],paint={0x21,0x43,0x65,0};
     EFI_TPL tpl=bs->RaiseTPL(TPL_NOTIFY);
     EFI_STATUS e=boot_blt_body(old,EfiBltVideoToBltBuffer,0,0,0,0,4,4,0);
@@ -267,36 +294,45 @@ static BOOLEAN boot_selftest(void) {
     bs->RestoreTPL(tpl);hex("handoff.framebuffer-selftest",ok && restored);return ok && restored;
 }
 static BOOLEAN boot_hooks_match(void) {
-    return boot_installed && boot_gop->QueryMode==boot_query && boot_gop->SetMode==boot_set_mode && boot_gop->Blt==boot_blt &&
+    if(!boot_installed || !boot_pci || boot_pci->Mem.Read!=boot_pci_read || boot_pci->Mem.Write!=boot_pci_write ||
+       boot_pci->PollMem!=boot_poll || boot_pci->CopyMem!=boot_copy || boot_pci->GetBarAttributes!=boot_get_bar ||
+       boot_pci->SetBarAttributes!=boot_set_bar)return FALSE;
+    if(T.headless)return !boot_gop && !boot_fb;
+    return boot_gop && boot_gop->QueryMode==boot_query && boot_gop->SetMode==boot_set_mode && boot_gop->Blt==boot_blt &&
         boot_gop->Mode==boot_gop_original.Mode && boot_gop->Mode->MaxMode==1 && boot_gop->Mode->Mode==0 &&
         boot_gop->Mode->Info==&boot_info && boot_gop->Mode->SizeOfInfo==sizeof(boot_info) &&
-        boot_gop->Mode->FrameBufferSize==boot_mode_original.FrameBufferSize &&
-        boot_pci->Mem.Read==boot_pci_read && boot_pci->Mem.Write==boot_pci_write &&
-        boot_pci->PollMem==boot_poll && boot_pci->CopyMem==boot_copy && boot_pci->GetBarAttributes==boot_get_bar && boot_pci->SetBarAttributes==boot_set_bar;
+        boot_gop->Mode->FrameBufferSize==boot_mode_original.FrameBufferSize;
 }
 static BOOLEAN boot_install(void) {
-    if(!boot_prepared || !same(boot_gop,&boot_gop_original,sizeof(*boot_gop)) ||
-       !same(boot_gop->Mode,&boot_mode_original,sizeof(boot_mode_original)) ||
-       !same(boot_gop->Mode->Info,&boot_info,sizeof(boot_info)) ||
-       !same(boot_pci,&boot_pci_original,sizeof(*boot_pci)) || !boot_selftest())return FALSE;
+    if(!boot_prepared || !same(boot_pci,&boot_pci_original,sizeof(*boot_pci)))return FALSE;
+    if(T.headless) {
+        if(boot_gop || boot_fb || !external_gops_unchanged())return FALSE;
+    } else if(!boot_gop || !same(boot_gop,&boot_gop_original,sizeof(*boot_gop)) ||
+              !same(boot_gop->Mode,&boot_mode_original,sizeof(boot_mode_original)) ||
+              !same(boot_gop->Mode->Info,&boot_info,sizeof(boot_info)) || !boot_selftest())return FALSE;
     EFI_TPL tpl=bs->RaiseTPL(TPL_NOTIFY);
-    boot_gop->QueryMode=boot_query;boot_gop->SetMode=boot_set_mode;boot_gop->Blt=boot_blt;
-    boot_gop->Mode->MaxMode=1;boot_gop->Mode->Mode=0;boot_gop->Mode->Info=&boot_info;boot_gop->Mode->SizeOfInfo=sizeof(boot_info);
+    if(!T.headless) {
+        boot_gop->QueryMode=boot_query;boot_gop->SetMode=boot_set_mode;boot_gop->Blt=boot_blt;
+        boot_gop->Mode->MaxMode=1;boot_gop->Mode->Mode=0;boot_gop->Mode->Info=&boot_info;boot_gop->Mode->SizeOfInfo=sizeof(boot_info);
+    }
     boot_pci->Mem.Read=boot_pci_read;boot_pci->Mem.Write=boot_pci_write;boot_pci->PollMem=boot_poll;
     boot_pci->CopyMem=boot_copy;boot_pci->GetBarAttributes=boot_get_bar;boot_pci->SetBarAttributes=boot_set_bar;
     boot_installed=TRUE;bs->RestoreTPL(tpl);return boot_hooks_match();
 }
 static BOOLEAN boot_commit(UINT64 base) {
-    /* Invoked with callbacks masked, after the 32 GiB mask and relocated
-     * framebuffer sample passed, before the resize transaction can return. */
+    /* Called with callbacks masked after size, routing and the appropriate
+     * framebuffer or GPU register checks have passed. */
     if(base!=MOVE_NEW_BAR1 || !boot_hooks_match() || boot_large)return FALSE;
-    UINT64 fb=base+(T.fb_base-MOVE_OLD_BAR1);
-    boot_fb=fb;boot_gop->Mode->FrameBufferBase=fb;boot_large=TRUE;return TRUE;
+    if(!T.headless) {
+        boot_fb=base+(T.fb_base-MOVE_OLD_BAR1);
+        boot_gop->Mode->FrameBufferBase=boot_fb;
+    }
+    boot_large=TRUE;return TRUE;
 }
 static void boot_uninstall(void) {
     if(!boot_installed || boot_large)return;
     EFI_TPL tpl=bs->RaiseTPL(TPL_NOTIFY);
-    *boot_gop_original.Mode=boot_mode_original;*boot_gop=boot_gop_original;
+    if(!T.headless){*boot_gop_original.Mode=boot_mode_original;*boot_gop=boot_gop_original;}
     boot_pci->Mem=boot_pci_original.Mem;boot_pci->PollMem=boot_pci_original.PollMem;
     boot_pci->CopyMem=boot_pci_original.CopyMem;boot_pci->GetBarAttributes=boot_pci_original.GetBarAttributes;
     boot_pci->SetBarAttributes=boot_pci_original.SetBarAttributes;
@@ -315,5 +351,12 @@ static BOOLEAN boot_gpu_expected(const UINT32 *after) {
     for(UINTN i=0;i<4;++i) {
         UINT32 v=0;if(EFI_ERROR(move_read(addresses[i],i==0,&v)) || v!=values[i])return FALSE;
     }
-    return boot_large && boot_hooks_match() && boot_fb==MOVE_NEW_BAR1+(T.fb_base-MOVE_OLD_BAR1) && boot_gop->Mode->FrameBufferBase==boot_fb;
+    if(!boot_large || !boot_hooks_match())return FALSE;
+    if(T.headless) {
+        struct mirror_check final;
+        BOOLEAN ok=mirror_matches(&move_live,move_target,resize_supported,&final);
+        log_mirror("mirror.handoff-status",&final);
+        return ok && external_gops_unchanged();
+    }
+    return boot_fb==MOVE_NEW_BAR1+(T.fb_base-MOVE_OLD_BAR1) && boot_gop->Mode->FrameBufferBase==boot_fb;
 }
